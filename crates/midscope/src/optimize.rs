@@ -201,13 +201,20 @@ pub fn helper(args: &[String]) -> bool {
     true
 }
 
+/// Present once the user has pressed Undo: boost then stays off until asked for.
+fn off_file() -> PathBuf {
+    data_dir().join("boost-off")
+}
+
 pub fn boost() {
+    let _ = std::fs::remove_file(off_file());
     apply(false, &state_file(false));
     elevated("--boost-admin");
     tray::log("optimizer: boost applied");
 }
 
 pub fn unboost() {
+    let _ = std::fs::write(off_file(), "");
     undo(false, &state_file(false));
     if state_file(true).exists() {
         elevated("--unboost-admin");
@@ -356,6 +363,10 @@ pub fn spawn(shared: Arc<Shared>) {
     let _ = std::thread::Builder::new().name("optimizer".into()).stack_size(256 * 1024).spawn(move || {
         // A plan left on by a crash last time goes back first.
         leave();
+        // Boost is on from the first run (one admin prompt), unless it was undone.
+        if !off_file().exists() && !state_file(false).exists() {
+            boost();
+        }
         loop {
             let want = shared.config().match_mode && game_running();
             match (want, IN_MATCH.load(Ordering::Relaxed)) {

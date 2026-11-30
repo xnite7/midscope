@@ -291,13 +291,13 @@ pub fn run(shared: Arc<Shared>) {
 
 impl Reads {
     /// The VS screen is read straight away (it may still be fading in), then
-    /// once more 400 ms later when it has settled.
+    /// again every half second for a few seconds: cards fade in, and the
+    /// match's players can arrive from Riot a moment after the screen does.
     fn loading_due(&mut self) -> bool {
         let (first, n) = self.loading_reads;
-        let due = match (first, n) {
-            (None, _) => true,
-            (Some(t), 1) => t.elapsed() >= Duration::from_millis(400),
-            _ => false,
+        let due = match first {
+            None => true,
+            Some(t) => n < 8 && t.elapsed() >= Duration::from_millis(500 * n as u64),
         };
         if due {
             self.loading_reads = (first.or(Some(Instant::now())), n + 1);
@@ -313,7 +313,8 @@ impl Reads {
 fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layout, scr: Screen, shared: &Shared, latest: u64, prims: &mut Vec<Prim>) -> Option<u64> {
     let born = *reads.born.get_or_insert_with(Instant::now);
     let dm = snap.is_deathmatch();
-    let looking = reads.loading_up || born.elapsed() < Duration::from_secs(120);
+    // Agent select always ends in this screen; mid-match there's no point looking.
+    let looking = reads.loading_up || snap.phase == Phase::Pregame || born.elapsed() < Duration::from_secs(120);
     if looking && reads.loading_checked.is_none_or(|t| t.elapsed() > Duration::from_millis(90)) {
         reads.loading_checked = Some(Instant::now());
         let up = if dm { views::loading_visible_dm(layout, scr) } else { views::loading_visible(layout, scr) };
@@ -324,7 +325,7 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
         if up && cfg.show_loading && reads.loading_due() {
             let l = &layout.loading;
             let content = shared.content();
-            reads.loading = Some(if dm {
+            let seen = if dm {
                 views::read_list(snap, &content, |k| views::Probe { portrait: scr.map(views::dm_slot(layout, k).inner(l.dm_icon)), is_self: false })
             } else {
                 views::read_slots(snap, &content, &[true, false], |ally, i| {
@@ -335,7 +336,12 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
                         is_self: ally && views::yellow_share(Rect { x: card.x + 1.0, y: card.y + card.h * 0.3, w: 3.0, h: card.h * 0.4 }) > 0.5,
                     }
                 })
-            });
+            };
+            tray::log(&format!("vs screen: read {} of {} players", seen.len(), snap.players.len()));
+            // A later read only replaces an earlier one if it found at least as many.
+            if reads.loading.as_ref().is_none_or(|old| seen.len() >= old.len()) {
+                reads.loading = Some(seen);
+            }
         }
     }
     if !reads.loading_up {
