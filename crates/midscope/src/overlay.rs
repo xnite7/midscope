@@ -456,6 +456,8 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                         }
                         Some(Action::OpenFolder) => tray::Tray::open_folder(),
                         Some(Action::Exit) => PostQuitMessage(0),
+                        Some(Action::Boost) => crate::optimize::boost(),
+                        Some(Action::Unboost) => crate::optimize::unboost(),
                         // A click anywhere in the game closes the page, like its own tabs.
                         None if !menu.owns(m) => menu.open = false,
                         None => {}
@@ -465,7 +467,8 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                     menu.open = false;
                 }
                 let updates = format!("midscope updates itself between matches. {}", shared.update_status.lock().unwrap());
-                menu.draw(&cfg, &layout, scr, m, &status, &updates, &mut ui_prims);
+                let boost = if menu.open && menu.page == 1 { crate::optimize::status() } else { String::new() };
+                menu.draw(&cfg, &layout, scr, m, &status, &updates, &boost, &mut ui_prims);
                 ui_next = fp(&[
                     2,
                     scr_fp(scr),
@@ -475,6 +478,7 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                     shared.config_gen(),
                     status.len() as u64,
                     shared.update_status.lock().unwrap().len() as u64,
+                    boost.len() as u64,
                     layout.menu.tab.rect.x.to_bits() as u64,
                 ]);
                 present(ui, &mut ui_painter, &ui_prims, scr.scale, ui_next, &mut ui_shown);

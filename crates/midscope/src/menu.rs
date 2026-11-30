@@ -22,6 +22,7 @@ pub enum Setting {
     RevealNames,
     InCaptures,
     Rgb,
+    MatchMode,
 }
 
 impl Setting {
@@ -35,6 +36,7 @@ impl Setting {
             Setting::RevealNames => &mut c.reveal_hidden_names,
             Setting::InCaptures => &mut c.show_in_captures,
             Setting::Rgb => &mut c.rgb,
+            Setting::MatchMode => &mut c.match_mode,
         }
     }
     fn get(self, c: &Config) -> bool {
@@ -51,11 +53,14 @@ pub enum Action {
     ResetLayout,
     OpenFolder,
     Exit,
+    Boost,
+    Unboost,
 }
 
 /// (menu label, the one dry line under the page title)
-const PAGES: [(&str, &str); 4] = [
+const PAGES: [(&str, &str); 5] = [
     ("overlay", "what shows up, and where."),
+    ("optimizer", "windows, out of the game's way."),
     ("privacy", "the risky stuff lives here."),
     ("layout", "for when a patch moves things."),
     ("about", "the quiet part."),
@@ -100,7 +105,7 @@ impl Menu {
         self.hits.iter().rposition(|(r, _)| inside(*r, pt))
     }
 
-    pub fn draw(&mut self, cfg: &Config, layout: &Layout, scr: Screen, mouse: (f32, f32), status: &str, updates: &str, out: &mut Vec<Prim>) {
+    pub fn draw(&mut self, cfg: &Config, layout: &Layout, scr: Screen, mouse: (f32, f32), status: &str, updates: &str, boost: &str, out: &mut Vec<Prim>) {
         self.hits.clear();
         let s = scr.scale;
         let u = |x: f32, y: f32, w: f32, h: f32| scr.top_left(Rect { x, y, w, h });
@@ -169,6 +174,11 @@ impl Menu {
                 ("rgb", "steelseries, razer and logitech gear glows your agent's colour.", Some(Setting::Rgb), false),
             ],
             1 => vec![
+                ("match mode", "while valorant runs: a sharper system timer and a full-power plan. your own plan comes back when you quit.", Some(Setting::MatchMode), false),
+                ("windows boost", boost, None, false),
+                ("what boost changes", "background recording off  ·  game mode on  ·  games first in line for cpu and gpu  ·  valorant starts at high priority  ·  no sticky keys pop-up", None, false),
+            ],
+            2 => vec![
                 (
                     "show hidden names",
                     "names of people in streamer mode. riot has banned accounts for tools that do this. your call.",
@@ -182,7 +192,7 @@ impl Menu {
                     false,
                 ),
             ],
-            2 => vec![("positions", "if something sits off the game's ui after a patch, line it up again.", None, false)],
+            3 => vec![("positions", "if something sits off the game's ui after a patch, line it up again.", None, false)],
             _ => vec![
                 ("midscope", "reads the riot client's own api. no injection, no game memory. just looking.", None, false),
                 ("hotkeys", "f6 show or hide  ·  f7 calibrate  ·  ctrl shift f6 quit", None, false),
@@ -238,11 +248,15 @@ impl Menu {
             self.hits.push((b, act));
         };
         match self.page {
-            2 => {
+            1 => {
+                pill(350.0, "boost", Action::Boost, 0);
+                pill(596.0, "undo boost", Action::Unboost, 1);
+            }
+            3 => {
                 pill(350.0, "calibrate", Action::Calibrate, 0);
                 pill(596.0, "reset positions", Action::ResetLayout, 1);
             }
-            3 => {
+            4 => {
                 pill(350.0, "open folder", Action::OpenFolder, 1);
                 pill(596.0, "quit midscope", Action::Exit, 2);
             }

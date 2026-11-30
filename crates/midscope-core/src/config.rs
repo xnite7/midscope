@@ -25,6 +25,8 @@ pub struct Config {
     pub show_in_captures: bool,
     /// Light up SteelSeries / Razer / Logitech gear with the game.
     pub rgb: bool,
+    /// While VALORANT runs: 0.5 ms timer and a full-power plan.
+    pub match_mode: bool,
 }
 
 impl Default for Config {
@@ -41,6 +43,7 @@ impl Default for Config {
             show_party_lines: true,
             show_in_captures: false,
             rgb: true,
+            match_mode: true,
         }
     }
 }

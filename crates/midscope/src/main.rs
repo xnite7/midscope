@@ -28,6 +28,8 @@ mod views;
 #[cfg(windows)]
 mod tray;
 #[cfg(windows)]
+mod optimize;
+#[cfg(windows)]
 mod rgb;
 mod update;
 
@@ -83,6 +85,11 @@ impl Shared {
 }
 
 fn main() {
+    // The elevated helper for the optimizer's machine-wide settings: do it and go.
+    #[cfg(windows)]
+    if optimize::helper(&std::env::args().collect::<Vec<_>>()) {
+        return;
+    }
     if std::env::args().any(|a| a == "--check-update") {
         update::check_once();
         return;
@@ -124,6 +131,8 @@ fn main() {
     update::spawn(shared.clone());
     #[cfg(windows)]
     rgb::spawn(shared.clone());
+    #[cfg(windows)]
+    optimize::spawn(shared.clone());
 
     let worker = shared.clone();
     std::thread::Builder::new()
@@ -135,6 +144,7 @@ fn main() {
     #[cfg(windows)]
     {
         overlay::run(shared.clone());
+        optimize::leave();
         if shared.restart.load(Ordering::Acquire) {
             update::relaunch();
         }
