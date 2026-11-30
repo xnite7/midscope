@@ -44,12 +44,20 @@ jobs:
           target/release/midscope-sign manifest dist/midscope.exe "$MIDSCOPE_VERSION" "$url" "$(echo "$NOTES" | head -n1)" > dist/latest.json
           cat dist/latest.json
 
+      - name: Setup wizard
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+          & $iscc installer\midscope.iss
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Publish
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NOTES: ${{ github.event.head_commit.message }}
         run: |
-          gh release create "v$MIDSCOPE_VERSION" dist/midscope.exe dist/latest.json \
+          gh release create "v$MIDSCOPE_VERSION" dist/midscope.exe dist/midscope-setup.exe dist/latest.json \
             --repo "${{ github.repository }}" --title "midscope $MIDSCOPE_VERSION" \
             --notes "${NOTES:-new build}" --latest

@@ -189,6 +189,11 @@ fn elevated(arg: &str) {
 pub fn helper(args: &[String]) -> bool {
     let file = args.get(2).map(PathBuf::from);
     match (args.get(1).map(String::as_str), file) {
+        // From the uninstaller: everything back the way it was.
+        (Some("--unboost"), _) => {
+            leave();
+            unboost();
+        }
         (Some("--boost-admin"), Some(f)) => apply(true, &f),
         (Some("--unboost-admin"), Some(f)) => undo(true, &f),
         _ => return false,
