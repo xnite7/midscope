@@ -19,7 +19,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetCursorPos, GetForegroundWindow,
-    GetMessageW, GetSystemMetrics, GetWindowTextW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow,
+    GetMessageW, GetSystemMetrics, LoadCursorW, IDC_ARROW, GetWindowTextW, PostQuitMessage, RegisterClassW, SetTimer, ShowWindow,
     TranslateMessage, HMENU, MSG, SM_CXSCREEN, SM_CYSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, WINDOW_EX_STYLE,
     SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WM_DESTROY, WM_MOUSEACTIVATE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
     WS_EX_TRANSPARENT, WS_POPUP,
@@ -362,6 +362,9 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
             lpfnWndProc: Some(wndproc),
             hInstance: GetModuleHandleW(None)?.into(),
             lpszClassName: w!("MidscopeOverlay"),
+            // A plain arrow over our buttons. With no class cursor Windows keeps
+            // whatever was showing, which right after launch is the busy spinner.
+            hCursor: LoadCursorW(None, IDC_ARROW)?,
             ..Default::default()
         });
         let overlay = make_window(WS_EX_TRANSPARENT, size)?;
