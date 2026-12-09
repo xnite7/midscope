@@ -23,6 +23,7 @@ pub enum Setting {
     InCaptures,
     Rgb,
     MatchMode,
+    CloseHogs,
 }
 
 impl Setting {
@@ -37,6 +38,7 @@ impl Setting {
             Setting::InCaptures => &mut c.show_in_captures,
             Setting::Rgb => &mut c.rgb,
             Setting::MatchMode => &mut c.match_mode,
+            Setting::CloseHogs => &mut c.close_hogs,
         }
     }
     fn get(self, c: &Config) -> bool {
@@ -55,6 +57,8 @@ pub enum Action {
     Exit,
     Boost,
     Unboost,
+    TuneSettings,
+    RestoreSettings,
 }
 
 /// (menu label, the one dry line under the page title)
@@ -105,7 +109,7 @@ impl Menu {
         self.hits.iter().rposition(|(r, _)| inside(*r, pt))
     }
 
-    pub fn draw(&mut self, cfg: &Config, layout: &Layout, scr: Screen, mouse: (f32, f32), status: &str, updates: &str, boost: &str, out: &mut Vec<Prim>) {
+    pub fn draw(&mut self, cfg: &Config, layout: &Layout, scr: Screen, mouse: (f32, f32), status: &str, updates: &str, boost: &str, settings: &str, out: &mut Vec<Prim>) {
         self.hits.clear();
         let s = scr.scale;
         let u = |x: f32, y: f32, w: f32, h: f32| scr.top_left(Rect { x, y, w, h });
@@ -175,6 +179,8 @@ impl Menu {
             ],
             1 => vec![
                 ("match mode", "while valorant runs: a sharper system timer and a full-power plan. your own plan comes back when you quit.", Some(Setting::MatchMode), false),
+                ("close background apps", "during a match: cloud sync, launchers and chat apps close, then reopen after. browsers just run slower. riot, discord and recorders are never touched.", Some(Setting::CloseHogs), false),
+                ("valorant settings", &settings, None, false),
                 ("windows boost", boost, None, false),
                 ("what boost changes", "background recording off  ·  game mode on  ·  games first in line for cpu and gpu  ·  valorant starts at high priority  ·  no sticky keys pop-up", None, false),
             ],
@@ -251,6 +257,8 @@ impl Menu {
             1 => {
                 pill(350.0, "boost", Action::Boost, 0);
                 pill(596.0, "undo boost", Action::Unboost, 1);
+                pill(842.0, "fast settings", Action::TuneSettings, 1);
+                pill(1088.0, "undo settings", Action::RestoreSettings, 1);
             }
             3 => {
                 pill(350.0, "calibrate", Action::Calibrate, 0);

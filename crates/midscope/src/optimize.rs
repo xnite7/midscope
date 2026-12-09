@@ -25,9 +25,13 @@ use windows::Win32::System::Registry::{
     HKEY_LOCAL_MACHINE, KEY_QUERY_VALUE, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, REG_VALUE_TYPE,
 };
 use windows::Win32::System::Threading::{
-    GetCurrentProcess, ProcessPowerThrottling, SetProcessInformation, PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
-    PROCESS_POWER_THROTTLING_STATE,
+    GetCurrentProcess, GetCurrentProcessId, OpenProcess, ProcessPowerThrottling, QueryFullProcessImageNameW, SetPriorityClass,
+    SetProcessInformation, TerminateProcess, IDLE_PRIORITY_CLASS, PROCESS_NAME_WIN32, PROCESS_POWER_THROTTLING_EXECUTION_SPEED,
+    PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, PROCESS_POWER_THROTTLING_STATE, PROCESS_QUERY_LIMITED_INFORMATION,
+    PROCESS_SET_INFORMATION, PROCESS_TERMINATE,
 };
+use windows::Win32::Foundation::{BOOL, LPARAM, WPARAM};
+use windows::Win32::UI::WindowsAndMessaging::{EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::SW_HIDE;
 
@@ -345,6 +349,9 @@ fn enter() {
     }
     IN_MATCH.store(true, Ordering::Relaxed);
     tray::log("optimizer: match mode on");
+    if midscope_core::config::Config::load().close_hogs {
+        quiet_down();
+    }
 }
 
 /// Back to the user's own plan and timer. Safe to call any time.
@@ -353,6 +360,7 @@ pub fn leave() {
         let _ = powercfg(&["/setactive", prior.trim()]);
         let _ = std::fs::remove_file(prior_file());
     }
+    reopen();
     if IN_MATCH.swap(false, Ordering::Relaxed) {
         hold_timer(false);
         tray::log("optimizer: match mode off");
@@ -368,6 +376,7 @@ pub fn spawn(shared: Arc<Shared>) {
             boost();
         }
         loop {
+            apply_pending();
             let want = shared.config().match_mode && game_running();
             match (want, IN_MATCH.load(Ordering::Relaxed)) {
                 (true, false) => enter(),
@@ -377,4 +386,245 @@ pub fn spawn(shared: Arc<Shared>) {
             std::thread::sleep(Duration::from_secs(3));
         }
     });
+}
+
+// ───────────────────────── background hog closer ─────────────────────────
+//
+// At match start: apps that only run in the background (cloud sync, launchers,
+// chat clients, updaters) are closed, then reopened when the match ends.
+// Browsers and anything else are never closed: they just get idle priority and
+// Windows' efficiency mode while the game runs. Riot, your voice chat,
+// recorders and Windows itself are never touched.
+
+/// Closed at match start and reopened after.
+const CLOSE: &[&str] = &[
+    "onedrive.exe", "dropbox.exe", "googledrivefs.exe", "epicgameslauncher.exe", "battle.net.exe", "ubisoftconnect.exe",
+    "upc.exe", "eadesktop.exe", "origin.exe", "galaxyclient.exe", "teams.exe", "ms-teams.exe", "skype.exe", "ccxprocess.exe",
+    "creative cloud.exe", "adobedesktopservice.exe", "icloudservices.exe", "phoneexperiencehost.exe", "widgets.exe",
+    "razer synapse 3.exe", "lghub.exe",
+];
+
+/// Slowed (idle priority + efficiency mode), never closed.
+const SLOW: &[&str] = &["chrome.exe", "msedge.exe", "firefox.exe", "brave.exe", "opera.exe", "steam.exe", "steamwebhelper.exe", "spotify.exe"];
+
+fn closed_file() -> PathBuf {
+    data_dir().join("closed-apps.txt")
+}
+
+struct Proc {
+    pid: u32,
+    name: String,
+}
+
+fn processes() -> Vec<Proc> {
+    let mut out = Vec::new();
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else { return out };
+        let mut e = PROCESSENTRY32W { dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32, ..Default::default() };
+        let mut more = Process32FirstW(snap, &mut e).is_ok();
+        while more {
+            let len = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+            out.push(Proc { pid: e.th32ProcessID, name: String::from_utf16_lossy(&e.szExeFile[..len]).to_lowercase() });
+            more = Process32NextW(snap, &mut e).is_ok();
+        }
+        let _ = CloseHandle(snap);
+    }
+    out
+}
+
+fn image_path(pid: u32) -> Option<String> {
+    unsafe {
+        let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
+        let mut buf = [0u16; 520];
+        let mut len = buf.len() as u32;
+        let got = QueryFullProcessImageNameW(h, PROCESS_NAME_WIN32, windows::core::PWSTR(buf.as_mut_ptr()), &mut len);
+        let _ = CloseHandle(h);
+        got.ok()?;
+        Some(String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+/// Politely asks every window of these processes to close.
+fn ask_to_close(pids: &[u32]) {
+    unsafe extern "system" fn each(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let pids = &*(lp.0 as *const Vec<u32>);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pids.contains(&pid) {
+            let _ = PostMessageW(hwnd, WM_CLOSE, WPARAM(0), LPARAM(0));
+        }
+        BOOL(1)
+    }
+    let list = pids.to_vec();
+    unsafe {
+        let _ = EnumWindows(Some(each), LPARAM(&list as *const Vec<u32> as isize));
+    }
+}
+
+fn kill(pid: u32) {
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+            let _ = TerminateProcess(h, 0);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+fn slow(pid: u32) {
+    unsafe {
+        if let Ok(h) = OpenProcess(PROCESS_SET_INFORMATION, false, pid) {
+            let _ = SetPriorityClass(h, IDLE_PRIORITY_CLASS);
+            let state = PROCESS_POWER_THROTTLING_STATE { Version: 1, ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED, StateMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED };
+            let _ = SetProcessInformation(h, ProcessPowerThrottling, (&state as *const PROCESS_POWER_THROTTLING_STATE).cast(), std::mem::size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32);
+            let _ = CloseHandle(h);
+        }
+    }
+}
+
+/// Closes the background apps and slows the heavy ones. What was closed is
+/// written down so it can be reopened, even after a crash.
+fn quiet_down() {
+    let me = unsafe { GetCurrentProcessId() };
+    let all = processes();
+    let mut reopen: Vec<String> = Vec::new();
+    let mut closing: Vec<u32> = Vec::new();
+    for p in all.iter().filter(|p| p.pid != me) {
+        if CLOSE.contains(&p.name.as_str()) {
+            if let Some(path) = image_path(p.pid) {
+                if !reopen.contains(&path) {
+                    reopen.push(path);
+                }
+                closing.push(p.pid);
+            }
+        } else if SLOW.contains(&p.name.as_str()) {
+            slow(p.pid);
+        }
+    }
+    if closing.is_empty() {
+        return;
+    }
+    let _ = std::fs::write(closed_file(), reopen.join("\n"));
+    ask_to_close(&closing);
+    // Whatever ignored the polite ask (tray apps with no window) is ended after a moment.
+    std::thread::sleep(Duration::from_secs(3));
+    let still: Vec<u32> = processes().into_iter().filter(|p| closing.contains(&p.pid)).map(|p| p.pid).collect();
+    for pid in &still {
+        kill(*pid);
+    }
+    tray::log(&format!("optimizer: closed {} background apps", reopen.len()));
+}
+
+/// Opens again what was closed.
+fn reopen() {
+    let Ok(list) = std::fs::read_to_string(closed_file()) else { return };
+    let _ = std::fs::remove_file(closed_file());
+    for path in list.lines().filter(|l| !l.is_empty()) {
+        let _ = std::process::Command::new(path).creation_flags(0x0000_0008).spawn(); // detached
+    }
+}
+
+// ───────────────────────── valorant settings preset ─────────────────────────
+//
+// Edits the game's own settings file, only while the game is closed (it
+// rewrites the file when it exits). Only settings already in your file are
+// changed, the original is kept as a backup, and Undo puts it back.
+
+fn config_dirs() -> Vec<PathBuf> {
+    let Some(base) = std::env::var_os("LOCALAPPDATA") else { return Vec::new() };
+    let root = PathBuf::from(base).join("VALORANT").join("Saved").join("Config");
+    std::fs::read_dir(root)
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("WindowsClient").join("GameUserSettings.ini").exists()).collect())
+        .unwrap_or_default()
+}
+
+/// (setting name ends with, value). Matched case-insensitively against the
+/// keys that are actually in the file.
+const PRESET: &[(&str, &str)] = &[
+    ("bUseVSync", "False"),
+    ("bUseDynamicResolution", "False"),
+    ("MaterialQuality", "0"),
+    ("DetailQuality", "0"),
+    ("UIQuality", "0"),
+    ("ShadowQuality", "0"),
+    ("FoliageQuality", "0"),
+    ("PostProcessQuality", "0"),
+];
+
+fn preset_file() -> PathBuf {
+    data_dir().join("settings-pending")
+}
+
+/// Rewrites one settings file. Returns how many lines changed.
+fn tune(path: &PathBuf) -> usize {
+    let Ok(text) = std::fs::read_to_string(path) else { return 0 };
+    let backup = path.with_extension("ini.midscope-backup");
+    let mut changed = 0;
+    let out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            if let Some((k, v)) = line.split_once('=') {
+                let key = k.trim().to_ascii_lowercase();
+                for (name, want) in PRESET {
+                    if key == name.to_ascii_lowercase() || key.ends_with(&format!(".{}", name.to_ascii_lowercase())) {
+                        let same = v.trim().parse::<f64>().ok().zip(want.parse::<f64>().ok()).is_some_and(|(a, b)| a == b) || v.trim().eq_ignore_ascii_case(want);
+                        if !same {
+                            changed += 1;
+                            return format!("{}={}", k.trim_end(), want);
+                        }
+                    }
+                }
+            }
+            line.to_owned()
+        })
+        .collect();
+    if changed > 0 {
+        if !backup.exists() {
+            let _ = std::fs::copy(path, &backup);
+        }
+        let nl = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        let _ = std::fs::write(path, out.join(nl) + nl);
+    }
+    changed
+}
+
+/// Applies the preset now if the game is closed; otherwise it waits for that.
+pub fn tune_settings() {
+    let _ = std::fs::write(preset_file(), "");
+    apply_pending();
+}
+
+fn apply_pending() {
+    if !preset_file().exists() || game_running() {
+        return;
+    }
+    let mut total = 0;
+    for dir in config_dirs() {
+        total += tune(&dir.join("WindowsClient").join("GameUserSettings.ini"));
+    }
+    let _ = std::fs::remove_file(preset_file());
+    tray::log(&format!("optimizer: valorant settings preset changed {total} settings"));
+}
+
+pub fn restore_settings() {
+    let _ = std::fs::remove_file(preset_file());
+    if game_running() {
+        return;
+    }
+    for dir in config_dirs() {
+        let ini = dir.join("WindowsClient").join("GameUserSettings.ini");
+        let backup = ini.with_extension("ini.midscope-backup");
+        if backup.exists() && std::fs::copy(&backup, &ini).is_ok() {
+            let _ = std::fs::remove_file(&backup);
+        }
+    }
+}
+
+pub fn settings_status() -> String {
+    let pending = preset_file().exists();
+    let backed_up = config_dirs().iter().any(|d| d.join("WindowsClient").join("GameUserSettings.ini.midscope-backup").exists());
+    match (backed_up, pending) {
+        (_, true) => "waiting for valorant to close, then it applies. the game rewrites its file on exit.".into(),
+        (true, _) => "applied. your old settings are saved; undo puts them back.".into(),
+        _ => "not applied. changes vsync, effects and quality to the fast option, only for settings already in your file.".into(),
+    }
 }

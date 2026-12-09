@@ -27,6 +27,8 @@ pub struct Config {
     pub rgb: bool,
     /// While VALORANT runs: 0.5 ms timer and a full-power plan.
     pub match_mode: bool,
+    /// Close background apps (sync, launchers) during a match; reopen after.
+    pub close_hogs: bool,
 }
 
 impl Default for Config {
@@ -44,6 +46,7 @@ impl Default for Config {
             show_in_captures: false,
             rgb: true,
             match_mode: true,
+            close_hogs: true,
         }
     }
 }
