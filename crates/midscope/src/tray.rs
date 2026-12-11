@@ -24,6 +24,9 @@ pub const CMD_TOGGLE: u32 = 1;
 pub const CMD_CALIBRATE: u32 = 2;
 pub const CMD_FOLDER: u32 = 3;
 pub const CMD_EXIT: u32 = 4;
+pub const CMD_POST: u32 = 5;
+pub const CMD_CLIPS: u32 = 6;
+pub const CMD_HOOK: u32 = 7;
 
 /// Last menu command picked, consumed by the main loop.
 pub static COMMAND: AtomicU32 = AtomicU32::new(0);
@@ -117,6 +120,10 @@ impl Tray {
             let Ok(m) = CreatePopupMenu() else { return };
             let _ = AppendMenuW(m, MF_STRING, CMD_TOGGLE as usize, w!("show / hide overlay (f6)"));
             let _ = AppendMenuW(m, MF_STRING, CMD_CALIBRATE as usize, w!("calibrate (f7)"));
+            let _ = AppendMenuW(m, MF_STRING, CMD_POST as usize, w!("post best clip to discord"));
+            let _ = AppendMenuW(m, MF_STRING, CMD_HOOK as usize, w!("set discord webhook (copy it first)"));
+            let _ = AppendMenuW(m, MF_STRING, CMD_CLIPS as usize, w!("open clips folder"));
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, CMD_FOLDER as usize, w!("open settings folder"));
             let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, CMD_EXIT as usize, w!("quit midscope"));
@@ -128,6 +135,40 @@ impl Tray {
             if cmd.0 > 0 {
                 COMMAND.store(cmd.0 as u32, Ordering::Release);
             }
+        }
+    }
+
+    /// Text currently on the clipboard.
+    pub fn clipboard_text() -> Option<String> {
+        use windows::Win32::System::DataExchange::{CloseClipboard, GetClipboardData, OpenClipboard};
+        use windows::Win32::System::Memory::{GlobalLock, GlobalUnlock};
+        unsafe {
+            OpenClipboard(None).ok()?;
+            let out = (|| {
+                let h = GetClipboardData(13).ok()?; // CF_UNICODETEXT
+                let g = windows::Win32::Foundation::HGLOBAL(h.0);
+                let p = GlobalLock(g) as *const u16;
+                if p.is_null() {
+                    return None;
+                }
+                let mut n = 0;
+                while *p.add(n) != 0 && n < 4096 {
+                    n += 1;
+                }
+                let s = String::from_utf16_lossy(std::slice::from_raw_parts(p, n));
+                let _ = GlobalUnlock(g);
+                Some(s)
+            })();
+            let _ = CloseClipboard();
+            out
+        }
+    }
+
+    pub fn open_path(dir: &std::path::Path) {
+        let _ = std::fs::create_dir_all(dir);
+        let path: Vec<u16> = dir.as_os_str().to_string_lossy().encode_utf16().chain([0]).collect();
+        unsafe {
+            ShellExecuteW(None, w!("open"), PCWSTR(path.as_ptr()), None, None, SW_SHOWNORMAL);
         }
     }
 

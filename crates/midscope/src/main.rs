@@ -33,6 +33,8 @@ mod optimize;
 mod rgb;
 #[cfg(windows)]
 mod post;
+#[cfg(windows)]
+mod clip;
 mod update;
 
 /// The latest snapshot plus a counter the overlay watches for changes.
@@ -193,6 +195,8 @@ fn poll_forever(shared: &Arc<Shared>) {
         shared.set_status("Connected");
 
         let mut last = Snapshot::empty(Phase::Offline);
+        #[cfg(windows)]
+        let mut rec_match = String::new();
         loop {
             let cfg = &shared.config();
             let phase = match game::phase(&riot) {
@@ -213,8 +217,17 @@ fn poll_forever(shared: &Arc<Shared>) {
             });
             // A 5v5 just ended: look up how it went, off to the side.
             #[cfg(windows)]
-            if last.phase == Phase::Ingame && phase != Phase::Ingame && cfg.highlights && last.players.len() == 10 && !last.match_id.is_empty() {
-                post::spawn(shared.clone(), riot.clone(), last.match_id.clone());
+            if last.phase == Phase::Ingame && phase != Phase::Ingame {
+                clip::stop();
+                if (cfg.highlights || cfg.clips) && last.players.len() == 10 && !last.match_id.is_empty() {
+                    post::spawn(shared.clone(), riot.clone(), last.match_id.clone(), std::time::SystemTime::now());
+                }
+            }
+            // A 5v5 is running: record it (the first time per match).
+            #[cfg(windows)]
+            if cfg.clips && phase == Phase::Ingame && last.phase == Phase::Ingame && last.players.len() == 10 && rec_match != last.match_id {
+                rec_match = last.match_id.clone();
+                clip::start();
             }
             // Agent select changes every second; a running match only needs
             // one read, then a cheap check that the match id is unchanged.

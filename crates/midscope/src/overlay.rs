@@ -29,6 +29,7 @@ use midscope_core::config::Config;
 use midscope_core::game::{Phase, Snapshot};
 use midscope_core::layout::{Anchor, Layout, Rect, Screen};
 
+use crate::clip;
 use crate::menu::{Action, Menu};
 use crate::paint::{text, Font, Painter, Prim, CELL, MUTED, TEAL, TEXT, YELLOW};
 use crate::views::{self, Seen};
@@ -282,6 +283,12 @@ struct Reads {
     next_scan: Option<Instant>,
     /// When this phase began: the VS screen is only looked for early on.
     born: Option<Instant>,
+    /// Table position held fixed until the window changes: (screen fp, layout, at, ui).
+    board_lock: Option<(u64, Layout, [f32; 4], f32)>,
+    /// Agreeing settled reads so far, and the place they agreed on.
+    board_votes: (u8, Option<[f32; 4]>),
+    /// VS screen position held the same way.
+    vs_lock: Option<(u64, Layout, Screen)>,
 }
 
 // ───────────────────────────── main loop ─────────────────────────────
@@ -293,6 +300,11 @@ pub fn run(shared: Arc<Shared>) {
 }
 
 impl Reads {
+    /// A clean slate for a new phase, keeping the held positions: they only
+    /// change when the window does.
+    fn next(self, key: u64) -> Reads {
+        Reads { key, board_lock: self.board_lock, board_votes: self.board_votes, vs_lock: self.vs_lock, ..Default::default() }
+    }
     /// The VS screen is read straight away (it may still be fading in), then
     /// again every half second for a few seconds: cards fade in, and the
     /// match's players can arrive from Riot a moment after the screen does.
@@ -325,7 +337,16 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
         } else {
             match views::locate_vs(layout, scr) {
                 Ok(g) => {
-                    reads.vs_geom = Some(g);
+                    // Held: the first good find is used until the window changes.
+                    let sfp = scr_fp(scr);
+                    let same = |a: &Screen, b: &Screen| (a.lscale - b.lscale).abs() <= 0.01 * b.lscale && (a.lx - b.lx).abs() <= 6.0 && (a.ly - b.ly).abs() <= 6.0;
+                    match &reads.vs_lock {
+                        Some((k, lay, s)) if *k == sfp && same(&g.1, s) => reads.vs_geom = Some((lay.clone(), *s)),
+                        _ => {
+                            reads.vs_lock = Some((sfp, g.0.clone(), g.1));
+                            reads.vs_geom = Some(g);
+                        }
+                    }
                     true
                 }
                 Err(why) => {
@@ -337,6 +358,12 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
                         tray::log(&format!("vs screen: not found ({why}); window {}x{} at {},{}", c.2, c.3, c.0, c.1));
                     }
                     // The built-in guess, in case the strips are hidden but the screen is up.
+                    // A position already held for this window is kept.
+                    if let Some((k, lay, s)) = &reads.vs_lock {
+                        if *k == scr_fp(scr) {
+                            reads.vs_geom = Some((lay.clone(), *s));
+                        }
+                    }
                     views::loading_visible(layout, scr)
                 }
             }
@@ -445,6 +472,39 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                 tray::CMD_TOGGLE => enabled = !enabled,
                 tray::CMD_CALIBRATE => toggle_calibrate = true,
                 tray::CMD_FOLDER => tray::Tray::open_folder(),
+                tray::CMD_CLIPS => tray::Tray::open_path(&midscope_core::config::data_dir().join("clips")),
+                tray::CMD_HOOK => {
+                    let text = tray::Tray::clipboard_text().unwrap_or_default().trim().to_owned();
+                    let good = text.starts_with("https://discord.com/api/webhooks/") || text.starts_with("https://discordapp.com/api/webhooks/");
+                    if good {
+                        shared.update_config(|c| c.discord_webhook = text.clone());
+                        shared.config().save();
+                        *shared.toast.lock().unwrap() = Some(("discord set".into(), "clips will post to that channel. right-click the tray icon > post best clip.".into()));
+                    } else {
+                        *shared.toast.lock().unwrap() = Some(("that's not a webhook".into(), "in discord: channel settings > integrations > webhooks > copy webhook url. then try again.".into()));
+                    }
+                }
+                tray::CMD_POST => {
+                    let hook = shared.config().discord_webhook;
+                    let toast = |t: &str, m: &str| *shared.toast.lock().unwrap() = Some((t.to_owned(), m.to_owned()));
+                    match (clip::last_clip(), hook.is_empty()) {
+                        (_, true) => toast("no discord yet", "copy the webhook url from your clips channel, then right-click the tray icon > set discord webhook."),
+                        (None, _) => toast("no clip yet", "clips appear after a match with an ace, 3k or clutch."),
+                        (Some(path), false) => {
+                            toast("posting clip", "sending to discord...");
+                            let sh = shared.clone();
+                            let _ = std::thread::Builder::new().name("post-clip".into()).spawn(move || {
+                                let caption = path.file_stem().map(|s| s.to_string_lossy().replace('_', " ")).unwrap_or_default();
+                                let r = clip::post_to_discord(&hook, &path, &caption);
+                                tray::log(&format!("clip post: {r:?}"));
+                                *sh.toast.lock().unwrap() = Some(match r {
+                                    Ok(()) => ("clip posted".into(), "it's in your clips channel.".into()),
+                                    Err(e) => ("clip didn't post".into(), e),
+                                });
+                            });
+                        }
+                    }
+                }
                 tray::CMD_EXIT => PostQuitMessage(0),
                 _ => {}
             }
@@ -462,7 +522,7 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
             }
             let key = fp(&[snap.match_id.bytes().fold(0u64, |h, b| h.wrapping_mul(31) ^ b as u64), snap.phase as u64]);
             if key != reads.key {
-                reads = Reads { key, ..Default::default() };
+                reads = std::mem::take(&mut reads).next(key);
             }
             let cfg = shared.config();
             // Keep our own drawing out of screen captures (midscope's reads, and
@@ -535,7 +595,7 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                 calibrating = !calibrating;
                 if !calibrating {
                     layout.save();
-                    reads = Reads { key, ..Default::default() };
+                    reads = std::mem::take(&mut reads).next(key);
                 }
             }
 
@@ -653,6 +713,29 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                                         });
                                         if !reads.fresh {
                                             tray::log(&format!("scoreboard: at {:?} you {:?} guns {}", found.at, found.self_row, found.guns.len()));
+                                        }
+                                        // Position is held: found a few times, then fixed until the
+                                        // window changes. A table that really moved is found again.
+                                        let sfp = scr_fp(scr);
+                                        let near = |a: [f32; 4], b: [f32; 4]| a[..3].iter().zip(&b[..3]).all(|(x, y)| (x - y).abs() <= 8.0) && (a[3] - b[3]).abs() <= 2.0;
+                                        let at = found.at.unwrap();
+                                        match &reads.board_lock {
+                                            Some((k, lay, lat, ui)) if *k == sfp && near(at, *lat) => {
+                                                found.layout = lay.clone();
+                                                found.at = Some(*lat);
+                                                found.ui = *ui;
+                                            }
+                                            _ => {
+                                                let votes = match reads.board_votes {
+                                                    (n, Some(p)) if near(p, at) => n + 1,
+                                                    _ => 1,
+                                                };
+                                                reads.board_votes = (votes, Some(at));
+                                                if votes >= 3 {
+                                                    tray::log(&format!("scoreboard position held at {:?}", found.at));
+                                                    reads.board_lock = Some((sfp, found.layout.clone(), at, found.ui));
+                                                }
+                                            }
                                         }
                                         // A table that hasn't moved keeps its exact place (no wobble).
                                         if let Some((_, old)) = reads.board.take() {
