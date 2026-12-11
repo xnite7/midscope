@@ -31,6 +31,8 @@ mod tray;
 mod optimize;
 #[cfg(windows)]
 mod rgb;
+#[cfg(windows)]
+mod post;
 mod update;
 
 /// The latest snapshot plus a counter the overlay watches for changes.
@@ -48,6 +50,8 @@ pub struct Shared {
     pub update_status: Mutex<String>,
     /// This run started right after an update.
     pub just_updated: bool,
+    /// A notification waiting to be shown from the tray: (title, text).
+    pub toast: Mutex<Option<(String, String)>>,
 }
 
 impl Shared {
@@ -127,6 +131,7 @@ fn main() {
         updated_to: Mutex::new(None),
         update_status: Mutex::new("checking for updates.".into()),
         just_updated,
+        toast: Mutex::new(None),
     });
     update::spawn(shared.clone());
     #[cfg(windows)]
@@ -171,7 +176,7 @@ fn serde_json_string(s: &Snapshot) -> String {
     format!("{s:?}")
 }
 
-fn poll_forever(shared: &Shared) {
+fn poll_forever(shared: &Arc<Shared>) {
     loop {
         let mut riot = match Riot::connect() {
             Ok(r) => r,
@@ -206,6 +211,11 @@ fn poll_forever(shared: &Shared) {
                 Phase::Pregame => "Agent select",
                 Phase::Ingame => "In match (hold Tab)",
             });
+            // A 5v5 just ended: look up how it went, off to the side.
+            #[cfg(windows)]
+            if last.phase == Phase::Ingame && phase != Phase::Ingame && cfg.highlights && last.players.len() == 10 && !last.match_id.is_empty() {
+                post::spawn(shared.clone(), riot.clone(), last.match_id.clone());
+            }
             // Agent select changes every second; a running match only needs
             // one read, then a cheap check that the match id is unchanged.
             let need = match phase {

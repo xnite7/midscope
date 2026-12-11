@@ -6,6 +6,7 @@ pub mod config;
 pub mod content;
 pub mod encounters;
 pub mod game;
+pub mod highlights;
 pub mod iconmatch;
 pub mod layout;
 pub mod lockfile;

@@ -24,6 +24,7 @@ pub enum Setting {
     Rgb,
     MatchMode,
     CloseHogs,
+    Highlights,
 }
 
 impl Setting {
@@ -39,6 +40,7 @@ impl Setting {
             Setting::Rgb => &mut c.rgb,
             Setting::MatchMode => &mut c.match_mode,
             Setting::CloseHogs => &mut c.close_hogs,
+            Setting::Highlights => &mut c.highlights,
         }
     }
     fn get(self, c: &Config) -> bool {
@@ -175,6 +177,7 @@ impl Menu {
                 ("scoreboard", "hold tab. rank, skins and tags join the end of the table.", Some(Setting::Scoreboard), false),
                 ("party lines", "a line between people who queued together, with duo or trio on it.", Some(Setting::PartyLines), false),
                 ("weapon skins", "vandal and phantom skins, painted on the guns in the scoreboard.", Some(Setting::Skins), false),
+                ("match highlights", "after a match: your aces, 3ks and clutches with their times, from riot's own match record.", Some(Setting::Highlights), false),
                 ("rgb", "steelseries, razer and logitech gear glows your agent's colour.", Some(Setting::Rgb), false),
             ],
             1 => vec![

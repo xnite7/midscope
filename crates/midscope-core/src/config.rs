@@ -29,6 +29,8 @@ pub struct Config {
     pub match_mode: bool,
     /// Close background apps (sync, launchers) during a match; reopen after.
     pub close_hogs: bool,
+    /// After a match: list your aces, multikills and clutches with their times.
+    pub highlights: bool,
 }
 
 impl Default for Config {
@@ -47,6 +49,7 @@ impl Default for Config {
             rgb: true,
             match_mode: true,
             close_hogs: true,
+            highlights: true,
         }
     }
 }

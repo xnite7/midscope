@@ -92,6 +92,18 @@ impl Tray {
         Tray { data }
     }
 
+    /// A one-off notification from the tray icon.
+    pub fn toast(&mut self, title: &str, text: &str) {
+        let mut d = self.data;
+        d.uFlags = NIF_INFO;
+        d.dwInfoFlags = NIIF_INFO;
+        copy_wide(&mut d.szInfoTitle, title);
+        copy_wide(&mut d.szInfo, text);
+        unsafe {
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &d);
+        }
+    }
+
     pub fn set_status(&mut self, status: &str) {
         copy_wide(&mut self.data.szTip, &format!("midscope: {}", status.to_lowercase()));
         unsafe {

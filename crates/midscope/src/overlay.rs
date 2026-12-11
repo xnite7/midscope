@@ -409,6 +409,9 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                 tray.set_status(&status);
                 shown_status = status.clone();
             }
+            if let Some((title, text)) = shared.toast.lock().unwrap().take() {
+                tray.toast(&title, &text);
+            }
             let mut toggle_calibrate = false;
             match tray::COMMAND.swap(0, Ordering::AcqRel) {
                 tray::CMD_TOGGLE => enabled = !enabled,
