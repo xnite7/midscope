@@ -4,6 +4,7 @@
 pub mod api;
 pub mod config;
 pub mod content;
+pub mod encounters;
 pub mod game;
 pub mod iconmatch;
 pub mod layout;

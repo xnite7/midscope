@@ -215,8 +215,9 @@ fn poll_forever(shared: &Shared) {
             };
             if need {
                 match game::snapshot(&mut riot, &content, cfg, phase, Some(&last)) {
-                    Ok(s) => {
+                    Ok(mut s) => {
                         // Show the match straight away (agents, names, skins)...
+                        midscope_core::encounters::mark(&mut s);
                         last = s.clone();
                         shared.publish(s);
                     }
@@ -227,6 +228,7 @@ fn poll_forever(shared: &Shared) {
             // Retried next poll for anyone Riot didn't answer for (rate limits).
             if !last.players.is_empty() && game::needs_enrich(&last) {
                 game::enrich(&riot, &mut last);
+                midscope_core::encounters::mark(&mut last);
                 shared.publish(last.clone());
             }
             // Vandal / Phantom skin pictures for the scoreboard (cached on disk).

@@ -31,7 +31,7 @@ pub struct Skin {
     pub art: Option<String>,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Player {
     pub puuid: String,
     pub name: String,
@@ -54,6 +54,9 @@ pub struct Player {
     pub party: u8,
     pub party_size: u8,
     pub tags: Vec<String>,
+    /// Matches you've shared with this player before this one.
+    #[serde(default)]
+    pub met: u32,
     /// Recent match ids, for party guessing.
     #[serde(skip)]
     pub history: Option<Vec<String>>,
@@ -175,6 +178,7 @@ pub fn snapshot(
                 party: 0,
                 party_size: 0,
                 tags: Vec::new(),
+                met: 0,
                 history: None,
             }
         })

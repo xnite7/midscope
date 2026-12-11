@@ -528,6 +528,14 @@ fn tags(p: &Player, r: Rect, s: f32, out: &mut Vec<Prim>) {
         out.push(text(t.to_lowercase(), Font::Label, rr, col));
         x += w + 4.0 * s;
     }
+    // Someone you've shared matches with before.
+    if p.met > 0 && !p.is_self {
+        let label = format!("met x{}", p.met);
+        let w = (label.len() as f32 * 7.0 + 16.0) * s;
+        let rr = Rect { x, y: r.y + (r.h - 17.0 * s) / 2.0, w, h: 17.0 * s };
+        out.push(Prim::Round(rr, rr.h / 2.0, YELLOW, 0.16));
+        out.push(text(label, Font::Label, rr, YELLOW));
+    }
 }
 
 fn rank_name(p: &Player) -> (String, u32, u32) {
