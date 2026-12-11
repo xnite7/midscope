@@ -626,6 +626,9 @@ fn tag_color(t: &str) -> u32 {
     match t {
         "SMURF" => DANGER,
         "BOOSTED" => LAMP,
+        "HOT" => 0xFF8A4C,
+        "DERANKED" => 0xC48AAE,
+        "NEW" => 0x7FD6A0,
         _ => MUTED,
     }
 }

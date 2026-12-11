@@ -137,6 +137,18 @@ pub fn tags(level: u32, rank: &Rank, party_tiers: &[u32]) -> Vec<&'static str> {
     if rank.games >= 10 && wr <= 0.35 {
         out.push("TILTED");
     }
+    // Winning a lot at their own rank, and not already flagged as a smurf.
+    if rank.games >= 10 && wr >= 0.58 && !out.contains(&"SMURF") {
+        out.push("HOT");
+    }
+    // Sitting 4+ ranks (12 tiers is too lax; 9 is three full ranks) under their peak.
+    if rank.tier >= 3 && rank.peak >= rank.tier + 9 {
+        out.push("DERANKED");
+    }
+    // Brand new account: low level and almost no ranked games.
+    if level > 0 && level < 25 && rank.games < 5 && !out.contains(&"SMURF") {
+        out.push("NEW");
+    }
     out
 }
 
@@ -144,6 +156,16 @@ pub fn tags(level: u32, rank: &Rank, party_tiers: &[u32]) -> Vec<&'static str> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn new_tags() {
+        let hot = Rank { tier: 12, peak: 12, wins: 13, games: 20, rr: 0 };
+        assert!(tags(100, &hot, &[]).contains(&"HOT"));
+        let down = Rank { tier: 9, peak: 20, wins: 5, games: 10, rr: 0 };
+        assert!(tags(100, &down, &[]).contains(&"DERANKED"));
+        let fresh = Rank { tier: 0, peak: 0, wins: 0, games: 0, rr: 0 };
+        assert!(tags(10, &fresh, &[]).contains(&"NEW"));
+    }
 
     #[test]
     fn reads_rank() {
