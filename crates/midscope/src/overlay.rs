@@ -261,6 +261,9 @@ struct Reads {
     loading: Option<Seen>,
     loading_checked: Option<Instant>,
     loading_up: bool,
+    /// Where the VS screen really is (found from its strips), if it was.
+    vs_geom: Option<(Layout, Screen)>,
+    vs_logged: Option<Instant>,
     board: Option<(Seen, views::Found)>,
     /// A scoreboard read waiting for a second one to confirm it has settled.
     pending: Option<views::Found>,
@@ -317,12 +320,36 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
     let looking = reads.loading_up || snap.phase == Phase::Pregame || born.elapsed() < Duration::from_secs(120);
     if looking && reads.loading_checked.is_none_or(|t| t.elapsed() > Duration::from_millis(90)) {
         reads.loading_checked = Some(Instant::now());
-        let up = if dm { views::loading_visible_dm(layout, scr) } else { views::loading_visible(layout, scr) };
-        if up != reads.loading_up {
-            tray::log(if up { "vs screen: up" } else { "vs screen: gone" });
+        let up = if dm {
+            views::loading_visible_dm(layout, scr)
+        } else {
+            match views::locate_vs(layout, scr) {
+                Ok(g) => {
+                    reads.vs_geom = Some(g);
+                    true
+                }
+                Err(why) => {
+                    reads.vs_geom = None;
+                    // Said now and then, so the log shows why nothing was found.
+                    if reads.vs_logged.is_none_or(|t| t.elapsed() > Duration::from_secs(5)) && born.elapsed() < Duration::from_secs(90) {
+                        reads.vs_logged = Some(Instant::now());
+                        let c = scr.client;
+                        tray::log(&format!("vs screen: not found ({why}); window {}x{} at {},{}", c.2, c.3, c.0, c.1));
+                    }
+                    // The built-in guess, in case the strips are hidden but the screen is up.
+                    views::loading_visible(layout, scr)
+                }
+            }
+        };
+        if up && !reads.loading_up {
+            if let Some((_, s)) = &reads.vs_geom {
+                tray::log(&format!("vs screen: found by its strips, scale {:.3}", s.lscale));
+            }
         }
         reads.loading_up = up;
         if up && cfg.show_loading && reads.loading_due() {
+            let (layout, scr) = reads.vs_geom.clone().unwrap_or_else(|| (layout.clone(), scr));
+            let (layout, scr) = (&layout, scr);
             let l = &layout.loading;
             let content = shared.content();
             let seen = if dm {
@@ -353,7 +380,8 @@ fn loading_view(reads: &mut Reads, snap: &Snapshot, cfg: &Config, layout: &Layou
             fp(&[8, latest, scr_fp(scr), shared.config_gen(), reads.loading_reads.1 as u64])
         }
         Some(seen) if cfg.show_loading => {
-            views::loading(snap, seen, cfg, layout, scr, prims);
+            let (lay, sc) = reads.vs_geom.clone().unwrap_or_else(|| (layout.clone(), scr));
+            views::loading(snap, seen, cfg, &lay, sc, prims);
             fp(&[6, latest, scr_fp(scr), shared.config_gen(), reads.loading_reads.1 as u64])
         }
         _ => 1,

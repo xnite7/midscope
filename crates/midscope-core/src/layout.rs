@@ -216,6 +216,8 @@ pub struct Screen {
     pub lscale: f32,
     pub lx: f32,
     pub ly: f32,
+    /// The game's whole client area in screen pixels.
+    pub client: (i32, i32, i32, i32),
 }
 
 impl Screen {
@@ -234,6 +236,7 @@ impl Screen {
             lscale: lw / 1920.0,
             lx: x + (w - lw) / 2.0,
             ly: y + (h - lh) / 2.0,
+            client: (x as i32, y as i32, w as i32, h as i32),
         }
     }
 

@@ -456,6 +456,119 @@ pub fn loading_dm(snap: &Snapshot, seen: &Seen, cfg: &Config, layout: &Layout, s
 /// ally cards' teal (yours yellow) edge strips are all where they should be.
 /// Checking both sides at once is what stops orange walls or red skies in the
 /// round from passing for the VS screen.
+/// A vertical coloured strip run: top, bottom (exclusive).
+type Run = (usize, usize);
+
+/// The runs of `on` pixels down one column, bridging gaps of up to 3 px.
+fn runs_down(f: &capture::Frame, x: usize, on: &dyn Fn([u8; 3]) -> bool) -> Vec<Run> {
+    let mut out: Vec<Run> = Vec::new();
+    let mut start: Option<usize> = None;
+    let mut gap = 0;
+    for y in 0..f.h {
+        let i = (y * f.w + x) * 4;
+        let hit = on([f.px[i + 2], f.px[i + 1], f.px[i]]);
+        match (hit, start) {
+            (true, None) => {
+                start = Some(y);
+                gap = 0;
+            }
+            (true, Some(_)) => gap = 0,
+            (false, Some(a)) => {
+                gap += 1;
+                if gap > 3 {
+                    out.push((a, y - gap + 1));
+                    start = None;
+                }
+            }
+            _ => {}
+        }
+    }
+    if let Some(a) = start {
+        out.push((a, f.h - gap));
+    }
+    out.retain(|r| r.1 - r.0 >= 12);
+    out
+}
+
+/// The x range of the strongest coloured column inside `[x0, x1)`: where a
+/// card edge strip runs. None unless at least 40% of the height is coloured.
+fn strongest_column(f: &capture::Frame, x0: usize, x1: usize, on: &dyn Fn([u8; 3]) -> bool) -> Option<(usize, usize)> {
+    let x1 = x1.min(f.w);
+    let mut count = vec![0u32; x1.saturating_sub(x0)];
+    for y in (0..f.h).step_by(2) {
+        let row = y * f.w;
+        for (k, c) in count.iter_mut().enumerate() {
+            let i = (row + x0 + k) * 4;
+            if on([f.px[i + 2], f.px[i + 1], f.px[i]]) {
+                *c += 1;
+            }
+        }
+    }
+    let (best, &peak) = count.iter().enumerate().max_by_key(|(_, c)| **c)?;
+    if (peak as f32) < f.h as f32 / 2.0 * 0.40 {
+        return None;
+    }
+    let keep = (peak as f32 * 0.6) as u32;
+    let (mut a, mut b) = (best, best);
+    while a > 0 && count[a - 1] >= keep {
+        a -= 1;
+    }
+    while b + 1 < count.len() && count[b + 1] >= keep {
+        b += 1;
+    }
+    Some((x0 + a, x0 + b))
+}
+
+/// Finds the VS screen from its own coloured edge strips (red on the enemy
+/// cards, teal / yellow on ours), wherever they are: no assumption about the
+/// window's shape. Returns the layout and screen to draw with, or why not.
+pub fn locate_vs(layout: &Layout, scr: Screen) -> Result<(Layout, Screen), String> {
+    let (cx, cy, cw, ch) = scr.client;
+    let f = capture::Frame::grab(cx, cy, cw, ch).ok_or("no capture")?;
+    let red = |[r, g, b]: [u8; 3]| r > 190 && g < 110 && b > 50 && b < 140 && (b as i32) > g as i32 - 25;
+    let ours = |c: [u8; 3]| (c[1] as i32 > c[0] as i32 + 60 && c[2] as i32 > c[0] as i32 + 40) || is_yellow(c);
+    let (ra, rb) = strongest_column(&f, f.w * 55 / 100, f.w, &red).ok_or("no red strips")?;
+    let (la, _lb) = strongest_column(&f, 0, f.w * 45 / 100, &ours).ok_or("no teal strips")?;
+    let runs = runs_down(&f, (ra + rb) / 2, &red);
+    // Five cards: take the five longest runs that agree in length.
+    let mut cards: Vec<Run> = runs;
+    cards.sort_by_key(|r| std::cmp::Reverse(r.1 - r.0));
+    cards.truncate(5);
+    cards.sort();
+    if cards.len() < 5 {
+        return Err(format!("{} red runs", cards.len()));
+    }
+    let h = cards.iter().map(|r| r.1 - r.0).sum::<usize>() as f32 / 5.0;
+    if cards.iter().any(|r| ((r.1 - r.0) as f32 - h).abs() > h * 0.08) {
+        return Err("red runs differ in height".into());
+    }
+    let pitch = (cards[4].0 as f32 - cards[0].0 as f32) / 4.0;
+    let l = &layout.loading;
+    let s = pitch / l.pitch;
+    if (h / s - l.ally_card.rect.h).abs() > l.ally_card.rect.h * 0.10 {
+        return Err(format!("strip height {h:.0} doesn't fit pitch {pitch:.0}"));
+    }
+    // Our side: same rows, so the left strip must run at the same heights.
+    let left = runs_down(&f, la + (_lb - la) / 2, &ours);
+    let agree = cards.iter().filter(|c| left.iter().any(|r| (r.0 as i32 - c.0 as i32).abs() <= 4)).count();
+    if agree < 4 {
+        return Err(format!("only {agree} of 5 teal rows line up"));
+    }
+    let top = cards[0].0 as f32;
+    // Card edges: strips sit flush on the card's outer edge.
+    let _ = rb;
+    let enemy_x = ra as f32 - l.enemy_strip.x * s;
+    let ally_x = la as f32;
+    let mut screen = scr;
+    screen.lscale = s;
+    screen.lx = cx as f32 + ally_x - l.ally_card.rect.x * s;
+    screen.ly = cy as f32 + top - l.ally_card.rect.y * s;
+    let mut lay = layout.clone();
+    lay.loading.pitch = pitch / s;
+    lay.loading.enemy_card.rect.x = (cx as f32 + enemy_x - screen.lx) / s;
+    Ok((lay, screen))
+}
+
 pub fn loading_visible(layout: &Layout, scr: Screen) -> bool {
     let l = &layout.loading;
     // VALORANT's enemy red is a pinkish red (about 255,70,85): low green, some blue.
