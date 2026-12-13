@@ -32,7 +32,7 @@ pub struct Config {
     /// After a match: list your aces, multikills and clutches with their times.
     pub highlights: bool,
     /// Record matches and cut your best moments into short clips.
-    pub clips: bool,
+    pub record_clips: bool,
     /// Longest a clip may be, in seconds.
     pub clip_secs: u32,
     /// Discord webhook of the channel clips are posted to (set from the tray menu).
@@ -56,7 +56,7 @@ impl Default for Config {
             match_mode: true,
             close_hogs: true,
             highlights: true,
-            clips: true,
+            record_clips: false,
             clip_secs: 20,
             discord_webhook: String::new(),
         }

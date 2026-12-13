@@ -219,13 +219,13 @@ fn poll_forever(shared: &Arc<Shared>) {
             #[cfg(windows)]
             if last.phase == Phase::Ingame && phase != Phase::Ingame {
                 clip::stop();
-                if (cfg.highlights || cfg.clips) && last.players.len() == 10 && !last.match_id.is_empty() {
+                if (cfg.highlights || cfg.record_clips) && last.players.len() == 10 && !last.match_id.is_empty() {
                     post::spawn(shared.clone(), riot.clone(), last.match_id.clone(), std::time::SystemTime::now());
                 }
             }
             // A 5v5 is running: record it (the first time per match).
             #[cfg(windows)]
-            if cfg.clips && phase == Phase::Ingame && last.phase == Phase::Ingame && last.players.len() == 10 && rec_match != last.match_id {
+            if cfg.record_clips && phase == Phase::Ingame && last.phase == Phase::Ingame && last.players.len() == 10 && rec_match != last.match_id {
                 rec_match = last.match_id.clone();
                 clip::start();
             }

@@ -26,7 +26,7 @@ pub fn spawn(shared: std::sync::Arc<Shared>, mut riot: Riot, match_id: String, e
             tray::log(&format!("highlights: {} moments in {match_id}", found.len()));
             let cfg = shared.config();
             let mut clip_note = String::new();
-            if cfg.clips {
+            if cfg.record_clips {
                 let game_len = details["matchInfo"]["gameLengthMillis"].as_u64().unwrap_or(0) as f64 / 1000.0;
                 let wall = |t: f64| ended.checked_sub(Duration::from_secs_f64((game_len - t).max(0.0))).unwrap_or(ended);
                 let cap = cfg.clip_secs.clamp(8, 40) as f64;
