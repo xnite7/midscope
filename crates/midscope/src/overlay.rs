@@ -472,6 +472,14 @@ fn run_inner(shared: Arc<Shared>) -> Result<()> {
                 tray::CMD_TOGGLE => enabled = !enabled,
                 tray::CMD_CALIBRATE => toggle_calibrate = true,
                 tray::CMD_FOLDER => tray::Tray::open_folder(),
+                tray::CMD_BOOST => {
+                    crate::optimize::boost();
+                    *shared.toast.lock().unwrap() = Some(("boosted".into(), "windows asks once for admin, say yes for the full boost.".into()));
+                }
+                tray::CMD_UNBOOST => {
+                    crate::optimize::unboost();
+                    *shared.toast.lock().unwrap() = Some(("boost undone".into(), "your old settings are back.".into()));
+                }
                 tray::CMD_CLIPS => tray::Tray::open_path(&midscope_core::config::data_dir().join("clips")),
                 tray::CMD_HOOK => {
                     let text = tray::Tray::clipboard_text().unwrap_or_default().trim().to_owned();

@@ -27,6 +27,8 @@ pub const CMD_EXIT: u32 = 4;
 pub const CMD_POST: u32 = 5;
 pub const CMD_CLIPS: u32 = 6;
 pub const CMD_HOOK: u32 = 7;
+pub const CMD_BOOST: u32 = 8;
+pub const CMD_UNBOOST: u32 = 9;
 
 /// Last menu command picked, consumed by the main loop.
 pub static COMMAND: AtomicU32 = AtomicU32::new(0);
@@ -118,6 +120,9 @@ impl Tray {
     pub fn menu(hwnd: HWND) {
         unsafe {
             let Ok(m) = CreatePopupMenu() else { return };
+            let _ = AppendMenuW(m, MF_STRING, CMD_BOOST as usize, w!("boost pc now"));
+            let _ = AppendMenuW(m, MF_STRING, CMD_UNBOOST as usize, w!("undo boost"));
+            let _ = AppendMenuW(m, MF_SEPARATOR, 0, PCWSTR::null());
             let _ = AppendMenuW(m, MF_STRING, CMD_TOGGLE as usize, w!("show / hide overlay (f6)"));
             let _ = AppendMenuW(m, MF_STRING, CMD_CALIBRATE as usize, w!("calibrate (f7)"));
             let _ = AppendMenuW(m, MF_STRING, CMD_POST as usize, w!("post best clip to discord"));
